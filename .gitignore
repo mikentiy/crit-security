@@ -1,0 +1,7 @@
+backend/venv/
+**/__pycache__/
+*.pyc
+.env
+agent/crit-agent.json
+agent/crit-agent-linux
+agent/crit-agent-windows.exe
