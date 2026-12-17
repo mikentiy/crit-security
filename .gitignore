@@ -1,7 +1,22 @@
+# Python / Backend
 backend/venv/
+backend/build/
+backend/*.spec
+backend/*.log
+backend/ml_models/*.joblib
 **/__pycache__/
-*.pyc
-.env
-agent/crit-agent.json
+*.py[cod]
+
+# Go / Agent binaries & local secrets
 agent/crit-agent-linux
 agent/crit-agent-windows.exe
+agent/crit-agent.json
+
+# Release artifacts (собираются локально)
+dist/
+
+# Environment & IDE
+.env
+.vscode/
+.idea/
+.DS_Store

@@ -1,36 +1,17 @@
-# Crit — Система контроля безопасности ИТ-активов, ИИ-аналитики и мониторинга угроз БДУ ФСТЭК РФ
+# Crit Security — Платформа мониторинга ИТ-объектов, комплаенса ФСТЭК и оценки рисков КИИ
 
-## Архитектура
-- **Backend (`backend/`)**: Python 3.12 + FastAPI + SQLAlchemy (Async) + PostgreSQL 18.
-- **Аналитический ИИ-контур**: Поведенческий анализ входов (Isolation Forest), корреляция рисков, интегральный индекс опасности (0-100), синхронизация с БДУ ФСТЭК РФ (автоматически раз в 24 часа и по запросу), 15-дневная история изменений.
-- **Агент (`agent/`)**: Кроссплатформенный агент на Go (Windows Service / Linux systemd) на нативном Win32 API (без вызова powershell.exe/netsh.exe) с асимметричным расписанием опроса (61 сек / 61 мин / 610 мин).
-- **Frontend (`frontend/`)**: Веб-панель администратора с отчётами для SOC и руководства (PDF / CSV).
+Аналитическая система инвентаризации ИТ-активов, контроля защищённости и соответствия требованиям регуляторов РФ в области информационной безопасности и защиты КИИ.
 
-## Быстрое развертывание на новом ПК
+## Ключевые возможности
+- **Кроссплатформенные агенты (Go):** сбор параметров ОС, сетевых интерфейсов и портов, реестра установленного ПО (нативное чтение реестра Windows и `dpkg-query` в Linux), инвентаризация установленных **СЗИ / СКЗИ** (КриптоПро CSP, ViPNet, Secret Net, Kaspersky, Dr.Web, Континент, Рутокен/JaCarta) и политик аудита (`EventLog`, `auditd`, SSH).
+- **ML-контур (scikit-learn):**
+  - *Isolation Forest* — поведенческий анализ событий аутентификации (циклическое время, редкость IP, частота входов за 15 дней, всплески неудачных попыток).
+  - *TF-IDF + Cosine Similarity* — семантическое сопоставление новых угроз из **БДУ ФСТЭК РФ** с установленным ПО на объектах и оценка влияния изменений законодательства РФ / НПА.
+- **Комплаенс ФСТЭК и расчёт КЗИ / УЗИ:** автоматическая проверка мер защиты по **Приказу ФСТЭК России № 117 от 2026 г.**, **Приказу № 239 (187-ФЗ)** и **Приказу № 21 (152-ФЗ)** с расчётом коэффициента защищённости информации (**КЗИ**) и уровня защищённости (**УЗИ-1..4**).
+- **Модель угроз и нарушителя (ФСТЭК):** автоматическое формирование и печать в PDF документа по шаблону Методики оценки угроз безопасности информации ФСТЭК России (от 05.02.2021) с разделами 1–8, матрицей нарушителей (Н1–Н4), тактиками Т1–Т10 и актуальными УБИ.
+- **Матрица MITRE ATT&CK:** сопоставление состояния объекта с тактиками и техниками ATT&CK и мерами нейтрализации.
 
-### 1. База данных PostgreSQL 18
-```bash
-sudo -u postgres psql -c "CREATE USER crit_user WITH PASSWORD 'crit_pass_2026';"
-sudo -u postgres psql -c "CREATE DATABASE crit_db OWNER crit_user;"
-PGPASSWORD=crit_pass_2026 psql -h 127.0.0.1 -p 5435 -U crit_user -d crit_db -f database/schema.sql
-```
-
-### 2. Запуск сервера (Backend + Web UI)
-```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate
-pip install fastapi uvicorn sqlalchemy asyncpg pydantic-settings python-jose passlib bcrypt python-multipart scikit-learn numpy httpx
-uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
-*Веб-интерфейс доступен по адресу `http://localhost:8000` (логин/пароль по умолчанию: `admin` / `admin123`).*
-
-### 3. Сборка и установка агента как системной службы
-```bash
-cd agent
-go mod tidy
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o crit-agent-windows.exe ./cmd
-GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o crit-agent-linux ./cmd
-```
-* **Windows (от имени Администратора):** `crit-agent-windows.exe install -server http://<IP_СЕРВЕРА>:8000 -token crit-secret-enroll-2026`
-* **Linux (root):** `sudo ./crit-agent-linux install -server http://<IP_СЕРВЕРА>:8000 -token crit-secret-enroll-2026`
+## Стек технологий
+- **Backend:** Python 3.13, FastAPI, SQLAlchemy (Async), PostgreSQL 18, scikit-learn, joblib.
+- **Agent:** Go (`golang.org/x/sys/windows`, `gopsutil`).
+- **Frontend:** Vanilla JS / HTML5 / CSS3 (темы оформления, печатные формы ГОСТ/ФСТЭК).

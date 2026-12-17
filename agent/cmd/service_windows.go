@@ -79,10 +79,7 @@ func installService(serverURL, token string) error {
 	}
 	defer s.Close()
 
-	_ = s.SetRecoveryActions([]mgr.RecoveryAction{
-		Type:  mgr.ServiceRestart,
-		Delay: 15 * time.Second,
-	}, 86400)
+	_ = s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 15 * time.Second}}, 86400)
 
 	if err := s.Start(); err != nil {
 		return fmt.Errorf("служба создана, но не удалось запустить: %v", err)

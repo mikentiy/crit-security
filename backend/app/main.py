@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path as _P
+_BASE = _P(getattr(sys, "_MEIPASS", "/home/kubermike/crit"))
+_FE_DIR = _BASE / "frontend" if (_BASE / "frontend").exists() else _P("/home/kubermike/crit/frontend")
+from app.services.compliance_checker import evaluate_asset_compliance
+from app.services.mitre_mapper import evaluate_asset_mitre
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -25,6 +31,8 @@ async def fstec_daily_scheduler():
             async with AsyncSessionLocal() as db:
                 res = await sync_fstec_bdu_catalog(db)
                 print(f"[FSTEC] База обновлена: {res['status']} ({res['records_updated']})")
+                ml_res = await ai_analyzer.train_model(db)
+                print(f"[ML] Isolation Forest: {ml_res}")
                 for a in (await db.execute(select(Asset))).scalars().all():
                     await evaluate_asset_fstec_threats(db, a)
                     await ai_analyzer.evaluate_asset_threat_level(db, a)
@@ -46,9 +54,27 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Crit API", version="1.2.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
+@app.get("/threat_model.js"))
+async def tm_js(): return FileResponse(str(_FE_DIR / "threat_model.js"))
+
+from app.routers.npa import router as npa_router
+app.include_router(npa_router, dependencies=[Depends(get_current_admin)])
+
+@app.get("/npa_view.js"))
+async def npa_js(): return FileResponse(str(_FE_DIR / "npa_view.js"))
+
+@app.get("/mitre_view.js"))
+async def mitre_js(): return FileResponse(str(_FE_DIR / "mitre_view.js"))
+
+@app.get("/compliance_view.js"))
+async def comp_js(): return FileResponse(str(_FE_DIR / "compliance_view.js"))
+
+@app.get("/app.js"))
+async def app_js(): return FileResponse(str(_FE_DIR / "app.js"))
+
 @app.get("/")
 async def serve_ui():
-    return FileResponse("/home/kubermike/crit/frontend/index.html")
+    return FileResponse(str(_FE_DIR / "index.html"))
 @app.post("/api/v1/auth/login", response_model=Token)
 async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
     user = (await db.execute(select(User).where(User.username == form_data.username))).scalar_one_or_none()
@@ -72,6 +98,10 @@ async def manual_fstec_sync(u: User = Depends(get_current_admin), db: AsyncSessi
         await ai_analyzer.evaluate_asset_threat_level(db, a)
     await db.commit()
     return res
+
+@app.post("/api/v1/ml/train")
+async def manual_ml_train(u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    return await ai_analyzer.train_model(db)
 
 @app.post("/api/v1/agents/register", response_model=AgentRegisterResponse)
 async def register_agent(req: AgentRegisterRequest, db: AsyncSession = Depends(get_db)):
@@ -158,6 +188,36 @@ async def get_asset_details(asset_id: UUID, u: User = Depends(get_current_admin)
     exec_sum = {"current_state": f"Статус: {asset.status} | Опасность: {asset.threat_level} ({asset.risk_score}/100) | Фаервол: {'Включен' if asset.firewall_enabled else 'ОТКЛЮЧЕН'}", "threats_now": threats_now or ["Актуальных угроз не зафиксировано."], "recommendations": recs or ["Поддерживать актуальность обновлений ОС и ПО."]}
     return {"asset": asset, "executive_summary": exec_sum, "network": net, "software": sw, "auth_logs": logs, "alerts": alerts, "vulnerabilities": vulns, "fstec_threats": fstec, "history_15d": hist}
 
+
+from pydantic import BaseModel
+
+class AssetContextUpdate(BaseModel):
+    criticality_level: str | None = None
+    asset_role: str | None = None
+
+@app.patch("/api/v1/assets/{asset_id}/context")
+async def update_asset_context(asset_id: UUID, body: AssetContextUpdate, u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    asset = (await db.execute(select(Asset).where(Asset.id == asset_id))).scalar_one_or_none()
+    if not asset:
+        raise HTTPException(status_code=404)
+    if body.criticality_level:
+        lvl = body.criticality_level.upper()
+        if lvl not in {"LOW", "MEDIUM", "HIGH", "CRITICAL"}:
+            raise HTTPException(status_code=400, detail="Допустимые уровни: LOW, MEDIUM, HIGH, CRITICAL")
+        asset.criticality_level = lvl
+    if body.asset_role:
+        asset.asset_role = body.asset_role.upper()[:50]
+    await ai_analyzer.evaluate_asset_threat_level(db, asset)
+    await db.commit()
+    return {
+        "asset_id": asset.id,
+        "criticality_level": asset.criticality_level,
+        "asset_role": asset.asset_role,
+        "risk_score": asset.risk_score,
+        "threat_level": asset.threat_level,
+        "risk_breakdown": asset.risk_breakdown,
+    }
+
 @app.post("/api/v1/assets/{asset_id}/scan-cve")
 async def trigger_cve_scan(asset_id: UUID, u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
     asset = (await db.execute(select(Asset).where(Asset.id == asset_id))).scalar_one_or_none()
@@ -178,6 +238,8 @@ async def resolve_alert(alert_id: UUID, u: User = Depends(get_current_admin), db
 
 # ================= ЭКСПОРТ ОТЧЁТОВ ДЛЯ SOC И РУКОВОДСТВА =================
 from fastapi.responses import Response, HTMLResponse
+from app.services.tm_builder import build_threat_model_data
+from app.services.tm_print import render_threat_model_print_html
 from app.services.reports import build_csv_report, build_html_print_report
 
 @app.get("/api/v1/reports/executive/{fmt}")
@@ -291,3 +353,30 @@ async def export_asset_report(asset_id: UUID, fmt: str, u: User = Depends(get_cu
         summary, tables
     )
     return HTMLResponse(content=html)
+
+
+@app.get("/api/v1/assets/{asset_id}/threat-model")
+async def get_asset_tm(asset_id: UUID, system_type: str = "KII", system_class: str = "1 категория", org_name: str = "Субъект КИИ", approver_title: str = "Руководитель", u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    a = (await db.execute(select(Asset).where(Asset.id == asset_id))).scalar_one_or_none()
+    if not a: raise HTTPException(status_code=404)
+    return await build_threat_model_data(db, a, system_type, system_class, org_name, approver_title)
+
+@app.get("/api/v1/reports/asset/{asset_id}/threat-model/html", response_class=HTMLResponse)
+async def print_asset_tm(asset_id: UUID, system_type: str = "KII", system_class: str = "1 категория", org_name: str = "Субъект КИИ", approver_title: str = "Руководитель", u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    a = (await db.execute(select(Asset).where(Asset.id == asset_id))).scalar_one_or_none()
+    if not a: raise HTTPException(status_code=404)
+    return HTMLResponse(content=render_threat_model_print_html(await build_threat_model_data(db, a, system_type, system_class, org_name, approver_title)))
+
+@app.get("/api/v1/assets/{asset_id}/mitre")
+async def get_asset_mitre_matrix(asset_id: UUID, u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    a = (await db.execute(select(Asset).where(Asset.id == asset_id))).scalar_one_or_none()
+    if not a:
+        raise HTTPException(status_code=404)
+    return await evaluate_asset_mitre(db, a)
+
+@app.get("/api/v1/assets/{asset_id}/compliance")
+async def get_asset_compliance_endpoint(asset_id: UUID, order_code: str = "239", u: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    a = (await db.execute(select(Asset).where(Asset.id == asset_id))).scalar_one_or_none()
+    if not a:
+        raise HTTPException(status_code=404)
+    return await evaluate_asset_compliance(db, a, order_code)

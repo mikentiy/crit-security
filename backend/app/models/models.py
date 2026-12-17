@@ -31,6 +31,9 @@ class Asset(Base):
     risk_score = Column(Integer, default=0)
     threat_level = Column(String(20), default="SAFE")
     ai_verdict = Column(Text, default="Отклонений не выявлено")
+    criticality_level = Column(String(20), default="MEDIUM")
+    asset_role = Column(String(50), default="WORKSTATION")
+    risk_breakdown = Column(JSONB, default=dict)
     last_seen = Column(DateTime(timezone=True), server_default=func.now())
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -43,6 +46,8 @@ class AuthLog(Base):
     logon_type = Column(String(50))
     status = Column(String(20), nullable=False)
     ai_anomaly_score = Column(Numeric(4, 3))
+    ml_features = Column(JSONB)
+    is_anomaly = Column(Boolean, default=False)
     event_time = Column(DateTime(timezone=True), nullable=False)
 
 class InstalledSoftware(Base):

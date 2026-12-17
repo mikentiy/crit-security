@@ -63,25 +63,6 @@ func runPSBase64(script string) []byte {
 	if err != nil { return nil }
 	return decoded
 }
-func GetInstalledSoftware() []SoftwareItem {
-	var list []SoftwareItem
-	if runtime.GOOS == "windows" {
-		cmd := "Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -EA SilentlyContinue | Where-Object {$_.DisplayName -ne $null} | Select-Object DisplayName, DisplayVersion, Publisher | ConvertTo-Json -Compress"
-		if out := runPSBase64(cmd); len(out) > 0 {
-			var raw []struct { DisplayName, DisplayVersion, Publisher string }
-			if json.Unmarshal(out, &raw) == nil { for _, r := range raw { list = append(list, SoftwareItem{r.DisplayName, r.DisplayVersion, r.Publisher}) } }
-		}
-		return list
-	}
-	if out, err := exec.Command("dpkg-query", "-W", "-f=${Package}\t${Version}\t${Maintainer}\n").Output(); err == nil {
-		sc := bufio.NewScanner(bytes.NewReader(out))
-		for sc.Scan() {
-			p := strings.Split(sc.Text(), "\t")
-			if len(p) >= 2 { pub := ""; if len(p) >= 3 { pub = p[2] }; list = append(list, SoftwareItem{p[0], p[1], pub}) }
-		}
-	}
-	return list
-}
 func GetAuthLogs(since time.Time) ([]AuthLogItem, time.Time) {
 	var logs []AuthLogItem; latest := since
 	if runtime.GOOS == "windows" {

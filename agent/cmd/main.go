@@ -84,7 +84,11 @@ func main() {
 			lt := cfg.LastLogTime
 			if cyc%60 == 0 { logs, lt = collector.GetAuthLogs(cfg.LastLogTime) }
 			p := TelemetryPayload{collector.GetUptime(), ips, macs, collector.CheckFirewall(), ports, conns, logs, nil}
-			if cyc%600 == 0 { p.InstalledSoftware = collector.GetInstalledSoftware() }
+			if cyc%60 == 0 {
+				sw := collector.GetInstalledSoftware()
+				sec := collector.GetSecurityInventory(sw)
+				p.InstalledSoftware = append(sec, sw...)
+			}
 			b, _ := json.Marshal(p)
 			req, _ := http.NewRequest("POST", cfg.ServerURL+"/api/v1/agents/telemetry", bytes.NewBuffer(b))
 			req.Header.Set("Content-Type", "application/json"); req.Header.Set("X-Agent-Key", cfg.APIKey)
